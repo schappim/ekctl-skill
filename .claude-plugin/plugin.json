@@ -1,0 +1,16 @@
+{
+  "name": "ekctl-skill",
+  "version": "1.0.0",
+  "description": "Manage macOS Calendar events and Reminders using the ekctl CLI tool.",
+  "repository": "https://github.com/schappim/ekctl-skill",
+  "license": "MIT",
+  "keywords": [
+    "skills",
+    "macos",
+    "calendar",
+    "reminders",
+    "eventkit",
+    "cli",
+    "automation"
+  ]
+}

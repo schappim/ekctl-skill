@@ -1,0 +1,13 @@
+{
+  "name": "ekctl-skill",
+  "owner": {
+    "name": "schappim"
+  },
+  "plugins": [
+    {
+      "name": "ekctl-skill",
+      "source": "./",
+      "description": "Manage macOS Calendar events and Reminders using the ekctl CLI tool."
+    }
+  ]
+}
