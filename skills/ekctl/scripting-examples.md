@@ -1,43 +1,43 @@
 # ekctl Scripting Examples
 
-Advanced automation patterns for ekctl.
+Advanced automation patterns for ekctl 1.4.0.
 
-## Date Generation
+For most filtering needs prefer the built-in flags (`--search`, `--availability`, `--format`, comma-separated `--calendar`) over `jq` — they're shorter and don't drift as new fields are added. `jq` is still the right tool when you're transforming data shape, joining with external sources, or doing arithmetic across events.
 
-### Dynamic date variables
+## Date generation
+
+### Prefer the convenience subcommands
+
+For "today", "tomorrow", and "next N events", use the dedicated subcommands rather than computing dates. They're local-timezone-aware and don't depend on the BSD-only `date -v+1d` flag (which breaks on Linux containers):
+
 ```bash
-# Current timestamps
+ekctl today --calendar work          # events occurring today (local)
+ekctl tomorrow --calendar work       # events occurring tomorrow
+ekctl next --calendar work           # the next event
+ekctl next --calendar work --count 5 # the next 5 events (default 90-day lookahead)
+ekctl next --calendar work --days 7  # only look 7 days ahead
+```
+
+### When you need an explicit ISO 8601 timestamp
+
+```bash
+# Right now (UTC)
 NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-TODAY=$(date -u +"%Y-%m-%dT00:00:00Z")
-TOMORROW=$(date -u -v+1d +"%Y-%m-%dT00:00:00Z")
-YESTERDAY=$(date -u -v-1d +"%Y-%m-%dT00:00:00Z")
 
-# Relative dates
-NEXT_WEEK=$(date -u -v+7d +"%Y-%m-%dT00:00:00Z")
-NEXT_MONTH=$(date -u -v+1m +"%Y-%m-%dT00:00:00Z")
-END_OF_MONTH=$(date -u -v+1m -v1d -v-1d +"%Y-%m-%dT23:59:59Z")
-END_OF_YEAR=$(date -u -v12m -v31d +"%Y-%m-%dT23:59:59Z")
+# Specific local time today (macOS BSD date)
+TODAY_2PM=$(date -j -f "%Y-%m-%d %H:%M:%S" "$(date +%Y-%m-%d) 14:00:00" +"%Y-%m-%dT%H:%M:%S%z" | sed -E 's/([+-][0-9]{2})([0-9]{2})$/\1:\2/')
 
-# Specific time today
-TODAY_9AM=$(date -u +"%Y-%m-%dT09:00:00Z")
-TODAY_5PM=$(date -u +"%Y-%m-%dT17:00:00Z")
+# Explicit absolute timestamps are always portable
+START="2026-01-15T09:00:00Z"
+END="2026-01-15T10:00:00+11:00"
 ```
 
-### Time zone handling
-```bash
-# Local time to UTC (macOS)
-# If you need 9am local time as UTC:
-LOCAL_9AM=$(date -j -f "%Y-%m-%d %H:%M:%S" "2026-01-15 09:00:00" +"%Y-%m-%dT%H:%M:%SZ")
+For relative dates beyond today/tomorrow/next (e.g. "next Monday at 9am"), reach for a portable date library like `dateutils` (`brew install dateutils`) or compute the date in the calling script's language.
 
-# With explicit offset (AEST = +10:00)
-START_AEST="2026-01-15T09:00:00+10:00"
-```
-
-## Calendar Discovery
+## Calendar discovery
 
 ### Find calendar by name
 ```bash
-# Get ID of calendar named "Work"
 WORK_ID=$(ekctl list calendars | jq -r '.calendars[] | select(.title == "Work") | .id')
 
 # Get ID of reminder list named "Groceries"
@@ -59,89 +59,123 @@ ekctl list calendars | jq '.calendars[] | select(.type == "reminder")'
 ekctl list calendars | jq '.calendars[] | select(.allowsModifications == true)'
 ```
 
-## Event Queries
+## Event queries
 
-### Today's events
+### Today's events (use the shortcut)
 ```bash
-TODAY=$(date -u +"%Y-%m-%dT00:00:00Z")
-TOMORROW=$(date -u -v+1d +"%Y-%m-%dT00:00:00Z")
-ekctl list events --calendar work --from "$TODAY" --to "$TOMORROW"
+ekctl today --calendar work
 ```
 
-### This week's events
+### Tomorrow's events
 ```bash
-# Monday to Sunday
-MONDAY=$(date -u -v-$(date +%u)d -v+1d +"%Y-%m-%dT00:00:00Z")
-SUNDAY=$(date -u -v-$(date +%u)d -v+7d +"%Y-%m-%dT23:59:59Z")
-ekctl list events --calendar work --from "$MONDAY" --to "$SUNDAY"
+ekctl tomorrow --calendar work
 ```
 
-### Events with specific title (filter)
+### Next 5 events across multiple calendars
 ```bash
-ekctl list events --calendar work --from "$TODAY" --to "$NEXT_MONTH" | \
-  jq '.events[] | select(.title | contains("Meeting"))'
+ekctl next --calendar work,personal --count 5
 ```
 
-### Events at specific location
+### Events with specific title (use --search)
 ```bash
-ekctl list events --calendar work --from "$TODAY" --to "$NEXT_MONTH" | \
-  jq '.events[] | select(.location != null and (.location | contains("Room 301")))'
+ekctl today --calendar work --search "Meeting"
+ekctl next --calendar work --search "1:1" --count 10 --days 30
 ```
 
-### All-day events only
+### Events at specific location (use --search)
 ```bash
-ekctl list events --calendar work --from "$TODAY" --to "$NEXT_MONTH" | \
+ekctl next --calendar work --search "Room 301" --days 30
+```
+
+### Busy events only (use --availability)
+```bash
+ekctl today --calendar work --availability busy
+```
+
+### All-day events only (still needs jq — no built-in flag yet)
+```bash
+ekctl next --calendar work --count 100 --days 30 | \
   jq '.events[] | select(.allDay == true)'
 ```
 
-### Events with alarms
+### Events with alarms (still needs jq)
 ```bash
-ekctl list events --calendar work --from "$TODAY" --to "$NEXT_MONTH" | \
+ekctl next --calendar work --count 100 --days 30 | \
   jq '.events[] | select(.hasAlarms == true)'
 ```
 
-### Recurring events
+### Recurring events (still needs jq)
 ```bash
-ekctl list events --calendar work --from "$TODAY" --to "$NEXT_MONTH" | \
+ekctl next --calendar work --count 100 --days 30 | \
   jq '.events[] | select(.hasRecurrenceRules == true)'
 ```
 
-## Output Formatting
-
-### Event list as table
+### Events at a specific custom date range
+For ranges that aren't today/tomorrow/next, fall back to explicit `--from`/`--to`:
 ```bash
-ekctl list events --calendar work --from "$TODAY" --to "$NEXT_WEEK" | \
-  jq -r '.events[] | "\(.startDate | split("T")[0]) \(.startDate | split("T")[1] | split("Z")[0]) - \(.title)"'
+ekctl list events --calendar work \
+  --from "2026-02-01T00:00:00Z" --to "2026-02-29T23:59:59Z"
 ```
 
-### Export events to CSV
+## Output formatting
+
+### Export to CSV (built-in, no jq needed)
 ```bash
-ekctl list events --calendar work --from "2026-01-01T00:00:00Z" --to "2026-12-31T23:59:59Z" | \
-  jq -r '["Title","Start","End","Location"], (.events[] | [.title, .startDate, .endDate, .location // ""]) | @csv'
+ekctl list events --calendar work \
+  --from "2026-01-01T00:00:00Z" --to "2026-12-31T23:59:59Z" \
+  --format csv > events.csv
 ```
 
-### Export reminders to CSV
+The CSV header is the union of every field present in the returned events, alphabetised — so new fields like `availability` and `attendees` appear automatically without changing the command. Nested arrays (like `attendees`) become a JSON-encoded cell so you can re-parse them later if needed.
+
+### Greppable text output
 ```bash
-ekctl list reminders --list personal --completed false | \
-  jq -r '["Title","Due Date","Priority","Notes"], (.reminders[] | [.title, .dueDate // "No due date", .priority, .notes // ""]) | @csv'
+ekctl today --calendar work --format text | grep -i conference
+```
+
+### Custom field selection with jq (when CSV isn't quite right)
+```bash
+ekctl today --calendar work | \
+  jq -r '.events[] | [.title, .startDate, .endDate, .location // ""] | @tsv'
+```
+
+### Event list as compact table
+```bash
+ekctl today --calendar work | \
+  jq -r '.events[] | "\(.startDate | split("T")[1] | split("+")[0]) - \(.title)"'
 ```
 
 ### Pretty-print event summary
 ```bash
-ekctl list events --calendar work --from "$TODAY" --to "$TOMORROW" | \
-  jq -r '.events[] | "📅 \(.title)\n   Time: \(.startDate) - \(.endDate)\n   Location: \(.location // "None")\n"'
+ekctl today --calendar work | \
+  jq -r '.events[] | "Title:    \(.title)\nTime:     \(.startDate) - \(.endDate)\nLocation: \(.location // "None")\nBusy:     \(.availability)\n"'
 ```
 
-## Reminder Queries
+Or use the built-in text format if you don't need a custom layout:
+```bash
+ekctl today --calendar work --format text
+```
 
-### Overdue reminders
+## Reminder queries
+
+### Search reminders by substring (built-in)
+```bash
+ekctl list reminders --list personal --search milk
+```
+
+### Incomplete reminders
+```bash
+ekctl list reminders --list personal --completed false
+```
+
+### Overdue reminders (jq for date comparison)
 ```bash
 NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 ekctl list reminders --list personal --completed false | \
   jq --arg now "$NOW" '.reminders[] | select(.dueDate != null and .dueDate < $now)'
 ```
 
-### High priority reminders
+### High-priority reminders
 ```bash
 ekctl list reminders --list personal --completed false | \
   jq '.reminders[] | select(.priority == 1)'
@@ -161,11 +195,10 @@ ekctl list reminders --list personal --completed false | \
 ekctl list reminders --list personal --completed false | jq '.count'
 ```
 
-## Batch Operations
+## Batch operations
 
 ### Create multiple events
 ```bash
-# From a loop
 for day in 15 16 17 18 19; do
   ekctl add event \
     --calendar work \
@@ -175,7 +208,18 @@ for day in 15 16 17 18 19; do
 done
 ```
 
-### Create events from JSON file
+Or use a single recurring event instead:
+```bash
+ekctl add event \
+  --calendar work \
+  --title "Daily Standup" \
+  --start "2026-01-15T09:00:00Z" \
+  --end "2026-01-15T09:15:00Z" \
+  --recurrence-frequency daily \
+  --recurrence-end-count 5
+```
+
+### Create events from a JSON file
 ```bash
 # events.json:
 # [
@@ -200,11 +244,20 @@ ekctl list reminders --list groceries --completed false | \
   done
 ```
 
-## Integration Patterns
-
-### Sync with external service
+### Delete all events on a specific day
 ```bash
-# Example: Create events from API response
+ekctl today --calendar test-calendar | \
+  jq -r '.events[].id' | \
+  while read id; do
+    ekctl delete event "$id"
+  done
+```
+
+## Integration patterns
+
+### Sync with an external service
+```bash
+# Example: Create events from an API response
 curl -s "https://api.example.com/meetings" | \
   jq -c '.meetings[]' | \
   while read meeting; do
@@ -220,17 +273,26 @@ curl -s "https://api.example.com/meetings" | \
 #!/bin/bash
 # daily-summary.sh
 
-TODAY=$(date -u +"%Y-%m-%dT00:00:00Z")
-TOMORROW=$(date -u -v+1d +"%Y-%m-%dT00:00:00Z")
-
-echo "=== Today's Events ==="
-ekctl list events --calendar work --from "$TODAY" --to "$TOMORROW" | \
-  jq -r '.events[] | "• \(.startDate | split("T")[1] | split("Z")[0] | split(":")[0:2] | join(":")) - \(.title)"'
+echo "=== Today's events ==="
+ekctl today --calendar work --format text
 
 echo ""
-echo "=== Pending Reminders ==="
+echo "=== Tomorrow's events ==="
+ekctl tomorrow --calendar work --format text
+
+echo ""
+echo "=== Pending reminders ==="
+ekctl list reminders --list personal --completed false --format text
+```
+
+Or as a single compact view:
+```bash
+#!/bin/bash
+ekctl today --calendar work | \
+  jq -r '"Today: \(.count) events"; .events[] | "  \(.startDate | split("T")[1] | split("+")[0][:5]) \(.title)"'
+
 ekctl list reminders --list personal --completed false | \
-  jq -r '.reminders[] | "• \(.title)\(.dueDate | if . then " (due: " + (. | split("T")[0]) + ")" else "" end)"'
+  jq -r '"Pending reminders: \(.count)"; .reminders[] | "  - \(.title)\(.dueDate | if . then " (due " + (split("T")[0]) + ")" else "" end)"'
 ```
 
 ### Error handling in scripts
@@ -238,7 +300,8 @@ ekctl list reminders --list personal --completed false | \
 #!/bin/bash
 set -e
 
-result=$(ekctl add event --calendar work --title "Test" --start "2026-01-15T10:00:00Z" --end "2026-01-15T11:00:00Z")
+result=$(ekctl add event --calendar work --title "Test" \
+  --start "2026-01-15T10:00:00Z" --end "2026-01-15T11:00:00Z")
 status=$(echo "$result" | jq -r '.status')
 
 if [ "$status" = "error" ]; then
@@ -251,7 +314,15 @@ event_id=$(echo "$result" | jq -r '.event.id')
 echo "Created event: $event_id"
 ```
 
-## Alias Setup Script
+### Find my next free 30-minute window today
+```bash
+# Get today's busy events sorted by start
+ekctl today --calendar work --availability busy | \
+  jq -r '[.events[] | {start: .startDate, end: .endDate}] | sort_by(.start) | .[] | "\(.start) \(.end)"'
+# Pipe through your own gap-finder; built-in free/busy is a future feature.
+```
+
+## Alias setup script
 
 Quick setup for common calendars:
 ```bash
@@ -260,30 +331,29 @@ Quick setup for common calendars:
 
 echo "Setting up ekctl aliases..."
 
-# Find and alias common calendars
 ekctl list calendars | jq -r '.calendars[] | "\(.title)|\(.id)|\(.type)"' | while IFS='|' read title id type; do
   case "$title" in
     "Work"|"work")
       ekctl alias set work "$id"
-      echo "✓ Set alias 'work' for $title"
+      echo "Set alias 'work' for $title"
       ;;
     "Personal"|"personal"|"Home")
       if [ "$type" = "event" ]; then
         ekctl alias set personal "$id"
-        echo "✓ Set alias 'personal' for $title"
+        echo "Set alias 'personal' for $title"
       else
         ekctl alias set reminders "$id"
-        echo "✓ Set alias 'reminders' for $title"
+        echo "Set alias 'reminders' for $title"
       fi
       ;;
     "Grocery"|"Groceries"|"Shopping")
       ekctl alias set groceries "$id"
-      echo "✓ Set alias 'groceries' for $title"
+      echo "Set alias 'groceries' for $title"
       ;;
   esac
 done
 
 echo ""
 echo "Current aliases:"
-ekctl alias list | jq -r '.aliases[] | "  \(.name) → \(.id)"'
+ekctl alias list --format text
 ```
